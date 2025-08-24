@@ -1,0 +1,104 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Badger2040 Dashboard Infrastructure
+
+Parameters:
+  BucketName:
+    Type: String
+    Default: badger-dashboard-data
+    Description: Name for the S3 bucket to store dashboard data
+  GarminApiKey:
+    Type: String
+    Default: badger-simple-key-12345
+    Description: Simple API key for Garmin data API
+  GarminEmail:
+    Type: String
+    NoEcho: true
+    Description: Garmin email for authentication
+  GarminPassword:
+    Type: String
+    NoEcho: true
+    Description: Garmin password for authentication
+
+Resources:
+  DashboardDataBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Ref BucketName
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  GarminFetcherFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: badger-garmin-fetcher
+      CodeUri: ../functions/garmin-fetcher/
+      Handler: garmin.lambda_handler
+      Runtime: python3.12
+      Timeout: 180
+      MemorySize: 256
+      Environment:
+        Variables:
+          BUCKET_NAME: !Ref DashboardDataBucket
+          OUTPUT_KEY: garmin/latest/data.json
+          GARMIN_EMAIL: !Ref GarminEmail
+          GARMIN_PASSWORD: !Ref GarminPassword
+
+      Events:
+        FourHourSchedule:
+          Type: Schedule
+          Properties:
+            Schedule: rate(4 hours)
+      Policies:
+        - S3WritePolicy:
+            BucketName: !Ref DashboardDataBucket
+
+  GarminDataApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: badger-garmin-data-api
+      CodeUri: ../functions/garmin-api/
+      Handler: main.lambda_handler
+      Runtime: python3.12
+      Timeout: 30
+      MemorySize: 128
+      Environment:
+        Variables:
+          BUCKET_NAME: !Ref DashboardDataBucket
+          OBJECT_KEY: garmin/latest/data.json
+          API_KEY: !Ref GarminApiKey
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref DashboardDataBucket
+      FunctionUrlConfig:
+        AuthType: NONE
+        Cors:
+          AllowOrigins:
+            - "*"
+          AllowMethods:
+            - GET
+          AllowHeaders:
+            - "*"
+          MaxAge: 3600
+
+Outputs:
+  BucketName:
+    Description: Name of the created S3 bucket
+    Value: !Ref DashboardDataBucket
+    Export:
+      Name: !Sub "${AWS::StackName}-BucketName"
+
+  BucketURL:
+    Description: URL of the S3 bucket
+    Value: !Sub "https://${DashboardDataBucket}.s3.amazonaws.com"
+    Export:
+      Name: !Sub "${AWS::StackName}-BucketURL"
+
+  GarminDataApiUrl:
+    Description: Public function URL for Garmin data API
+    Value: !GetAtt GarminDataApiFunctionUrl.FunctionUrl
+    Export:
+      Name: !Sub "${AWS::StackName}-GarminDataApiUrl"
